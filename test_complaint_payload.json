@@ -1,0 +1,15 @@
+{
+  "upload_id": "93b25b29-e1ab-417b-bd51-e7dcc8d23a5e",
+  "user_id": "demo-user",
+  "s3_bucket": "pothole-detection-dev-258049577439",
+  "gps_location": {"latitude": 19.076, "longitude": 72.8777},
+  "detections": [
+    {"frame_index": 12, "confidence": 0.7127, "bbox": [279, 275, 591, 457], "severity": "stage_2_moderate"},
+    {"frame_index": 14, "confidence": 0.6943, "bbox": [285, 279, 589, 455], "severity": "stage_2_moderate"}
+  ],
+  "max_severity": "stage_2_moderate",
+  "annotated_frames": [
+    "processing/detections/93b25b29-e1ab-417b-bd51-e7dcc8d23a5e/annotated_12.jpg",
+    "processing/detections/93b25b29-e1ab-417b-bd51-e7dcc8d23a5e/annotated_14.jpg"
+  ]
+}

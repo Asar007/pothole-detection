@@ -1,0 +1,352 @@
+{
+  "Comment": "Pothole Detection Pipeline - Process video uploads, detect potholes, generate complaints",
+  "StartAt": "ParseS3Event",
+  "States": {
+    "ParseS3Event": {
+      "Type": "Pass",
+      "Comment": "Parse S3 event and extract upload metadata",
+      "Parameters": {
+        "s3_bucket.$": "$.s3_bucket",
+        "s3_key.$": "$.s3_key",
+        "upload_id.$": "States.ArrayGetItem(States.StringSplit(States.ArrayGetItem(States.StringSplit($.s3_key, '/'), 3), '.'), 0)",
+        "user_id.$": "States.ArrayGetItem(States.StringSplit($.s3_key, '/'), 2)",
+        "filename.$": "States.ArrayGetItem(States.StringSplit($.s3_key, '/'), 3)"
+      },
+      "Next": "ExtractFrames"
+    },
+
+    "ExtractFrames": {
+      "Type": "Task",
+      "Comment": "Extract frames from video and GPS metadata",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${FrameExtractorArn}",
+        "Payload": {
+          "upload_id.$": "$.upload_id",
+          "user_id.$": "$.user_id",
+          "s3_bucket.$": "$.s3_bucket",
+          "s3_key.$": "$.s3_key",
+          "filename.$": "$.filename"
+        }
+      },
+      "ResultPath": "$.frame_extraction",
+      "ResultSelector": {
+        "upload_id.$": "$.Payload.upload_id",
+        "frame_count.$": "$.Payload.frame_count",
+        "frame_s3_keys.$": "$.Payload.frame_s3_keys",
+        "gps_location.$": "$.Payload.gps_location",
+        "gps_source.$": "$.Payload.gps_source"
+      },
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.TooManyRequestsException"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.error",
+          "Next": "HandleFrameExtractionError"
+        }
+      ],
+      "Next": "CheckFrameCount"
+    },
+
+    "HandleFrameExtractionError": {
+      "Type": "Task",
+      "Comment": "Send alert for frame extraction failure",
+      "Resource": "arn:aws:states:::sns:publish",
+      "Parameters": {
+        "TopicArn": "${AlertTopicArn}",
+        "Subject": "Pothole Pipeline: Frame Extraction Failed",
+        "Message.$": "States.Format('Frame extraction failed for upload {}. Error: {}', $.upload_id, $.error)"
+      },
+      "Next": "MarkUploadFailed"
+    },
+
+    "CheckFrameCount": {
+      "Type": "Choice",
+      "Comment": "Verify frames were extracted successfully",
+      "Choices": [
+        {
+          "Variable": "$.frame_extraction.frame_count",
+          "NumericGreaterThan": 0,
+          "Next": "DetectPotholes"
+        }
+      ],
+      "Default": "NoFramesExtracted"
+    },
+
+    "NoFramesExtracted": {
+      "Type": "Pass",
+      "Comment": "No frames could be extracted from video",
+      "Result": {
+        "error": "No frames extracted from video"
+      },
+      "ResultPath": "$.error",
+      "Next": "MarkUploadFailed"
+    },
+
+    "DetectPotholes": {
+      "Type": "Task",
+      "Comment": "Run YOLOv8 pothole detection on extracted frames",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${PotholeDetectorArn}",
+        "Payload": {
+          "upload_id.$": "$.upload_id",
+          "s3_bucket.$": "$.s3_bucket",
+          "frame_s3_keys.$": "$.frame_extraction.frame_s3_keys"
+        }
+      },
+      "ResultPath": "$.detection",
+      "ResultSelector": {
+        "upload_id.$": "$.Payload.upload_id",
+        "detection_count.$": "$.Payload.detection_count",
+        "detections.$": "$.Payload.detections",
+        "max_severity.$": "$.Payload.max_severity",
+        "annotated_frame_keys.$": "$.Payload.annotated_frame_keys"
+      },
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.TooManyRequestsException"],
+          "IntervalSeconds": 5,
+          "MaxAttempts": 2,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.error",
+          "Next": "HandleDetectionError"
+        }
+      ],
+      "Next": "CheckDetectionResults"
+    },
+
+    "HandleDetectionError": {
+      "Type": "Task",
+      "Comment": "Send alert for detection failure",
+      "Resource": "arn:aws:states:::sns:publish",
+      "Parameters": {
+        "TopicArn": "${AlertTopicArn}",
+        "Subject": "Pothole Pipeline: Detection Failed",
+        "Message.$": "States.Format('Pothole detection failed for upload {}. Error: {}', $.upload_id, $.error)"
+      },
+      "Next": "MarkUploadFailed"
+    },
+
+    "CheckDetectionResults": {
+      "Type": "Choice",
+      "Comment": "Check if any potholes were detected",
+      "Choices": [
+        {
+          "Variable": "$.detection.detection_count",
+          "NumericGreaterThan": 0,
+          "Next": "CheckGPSAvailable"
+        }
+      ],
+      "Default": "NoPotholesDetected"
+    },
+
+    "NoPotholesDetected": {
+      "Type": "Pass",
+      "Comment": "No potholes detected in video",
+      "Result": {
+        "status": "completed",
+        "message": "No potholes detected in video"
+      },
+      "ResultPath": "$.result",
+      "Next": "MarkUploadCompleted"
+    },
+
+    "CheckGPSAvailable": {
+      "Type": "Choice",
+      "Comment": "Check if GPS location was extracted",
+      "Choices": [
+        {
+          "Variable": "$.frame_extraction.gps_location",
+          "IsPresent": true,
+          "Next": "GenerateComplaint"
+        }
+      ],
+      "Default": "FlagForManualGPS"
+    },
+
+    "FlagForManualGPS": {
+      "Type": "Pass",
+      "Comment": "Flag upload for manual GPS input",
+      "Parameters": {
+        "upload_id.$": "$.upload_id",
+        "user_id.$": "$.user_id",
+        "s3_bucket.$": "$.s3_bucket",
+        "s3_key.$": "$.s3_key",
+        "filename.$": "$.filename",
+        "frame_extraction.$": "$.frame_extraction",
+        "detection.$": "$.detection",
+        "requires_manual_gps": true
+      },
+      "Next": "MarkUploadPendingGPS"
+    },
+
+    "MarkUploadPendingGPS": {
+      "Type": "Pass",
+      "Comment": "Mark upload as pending GPS input",
+      "Result": {
+        "status": "pending_gps",
+        "message": "GPS location required - flagged for manual input"
+      },
+      "ResultPath": "$.result",
+      "End": true
+    },
+
+    "GenerateComplaint": {
+      "Type": "Task",
+      "Comment": "Generate PDF complaint document",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${ComplaintGeneratorArn}",
+        "Payload": {
+          "upload_id.$": "$.upload_id",
+          "user_id.$": "$.user_id",
+          "s3_bucket.$": "$.s3_bucket",
+          "gps_location.$": "$.frame_extraction.gps_location",
+          "detections.$": "$.detection.detections",
+          "max_severity.$": "$.detection.max_severity",
+          "annotated_frames.$": "$.detection.annotated_frame_keys"
+        }
+      },
+      "ResultPath": "$.complaint",
+      "ResultSelector": {
+        "complaint_id.$": "$.Payload.complaint_id",
+        "reference_number.$": "$.Payload.reference_number",
+        "pdf_s3_key.$": "$.Payload.pdf_s3_key",
+        "authority_type.$": "$.Payload.authority_type",
+        "authority_email.$": "$.Payload.authority_email"
+      },
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.TooManyRequestsException"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.error",
+          "Next": "HandleComplaintError"
+        }
+      ],
+      "Next": "DispatchWebhook"
+    },
+
+    "HandleComplaintError": {
+      "Type": "Task",
+      "Comment": "Send alert for complaint generation failure",
+      "Resource": "arn:aws:states:::sns:publish",
+      "Parameters": {
+        "TopicArn": "${AlertTopicArn}",
+        "Subject": "Pothole Pipeline: Complaint Generation Failed",
+        "Message.$": "States.Format('Complaint generation failed for upload {}. Error: {}', $.upload_id, $.error)"
+      },
+      "Next": "MarkUploadFailed"
+    },
+
+    "DispatchWebhook": {
+      "Type": "Task",
+      "Comment": "Send complaint to authorities via webhook/email",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${WebhookDispatcherArn}",
+        "Payload": {
+          "complaint_id.$": "$.complaint.complaint_id",
+          "reference_number.$": "$.complaint.reference_number",
+          "pdf_s3_key.$": "$.complaint.pdf_s3_key",
+          "authority_type.$": "$.complaint.authority_type",
+          "authority_email.$": "$.complaint.authority_email",
+          "s3_bucket.$": "$.s3_bucket"
+        }
+      },
+      "ResultPath": "$.webhook",
+      "ResultSelector": {
+        "webhook_id.$": "$.Payload.webhook_id",
+        "status.$": "$.Payload.status",
+        "message.$": "$.Payload.message"
+      },
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.TooManyRequestsException"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.error",
+          "Next": "QueueForRetry"
+        }
+      ],
+      "Next": "MarkUploadCompleted"
+    },
+
+    "QueueForRetry": {
+      "Type": "Task",
+      "Comment": "Queue failed webhook for retry via SQS",
+      "Resource": "arn:aws:states:::sqs:sendMessage",
+      "Parameters": {
+        "QueueUrl": "${WebhookQueueUrl}",
+        "MessageBody": {
+          "complaint_id.$": "$.complaint.complaint_id",
+          "reference_number.$": "$.complaint.reference_number",
+          "pdf_s3_key.$": "$.complaint.pdf_s3_key",
+          "authority_type.$": "$.complaint.authority_type",
+          "authority_email.$": "$.complaint.authority_email",
+          "s3_bucket.$": "$.s3_bucket",
+          "retry_count": 1
+        }
+      },
+      "ResultPath": "$.sqs_result",
+      "Next": "MarkUploadCompletedWithRetry"
+    },
+
+    "MarkUploadCompletedWithRetry": {
+      "Type": "Pass",
+      "Comment": "Mark upload completed but webhook queued for retry",
+      "Result": {
+        "status": "completed_pending_delivery",
+        "message": "Complaint generated, webhook queued for retry"
+      },
+      "ResultPath": "$.result",
+      "End": true
+    },
+
+    "MarkUploadCompleted": {
+      "Type": "Pass",
+      "Comment": "Mark upload as successfully completed",
+      "Result": {
+        "status": "completed",
+        "message": "Pipeline completed successfully"
+      },
+      "ResultPath": "$.result",
+      "End": true
+    },
+
+    "MarkUploadFailed": {
+      "Type": "Pass",
+      "Comment": "Mark upload as failed",
+      "Result": {
+        "status": "failed"
+      },
+      "ResultPath": "$.result",
+      "End": true
+    }
+  }
+}

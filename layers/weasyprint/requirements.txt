@@ -1,0 +1,4 @@
+# WeasyPrint Lambda Layer
+# Build this layer using: pip install -r requirements.txt -t python/
+weasyprint>=60.0
+Pillow>=10.0.0

@@ -1,0 +1,9 @@
+{
+  "upload_id": "test-upload-001",
+  "s3_bucket": "pothole-detection-dev",
+  "frame_s3_keys": [
+    "processing/frames/test-upload-001/frame_test-upload-001_0000.jpg",
+    "processing/frames/test-upload-001/frame_test-upload-001_0001.jpg",
+    "processing/frames/test-upload-001/frame_test-upload-001_0002.jpg"
+  ]
+}

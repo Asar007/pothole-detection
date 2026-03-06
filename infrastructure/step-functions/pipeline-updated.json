@@ -1,0 +1,341 @@
+{
+  "Comment": "Pothole Detection Pipeline - Process video uploads, detect potholes, generate complaints",
+  "StartAt": "ParseS3Event",
+  "States": {
+    "ParseS3Event": {
+      "Type": "Pass",
+      "Comment": "Parse S3 event and extract upload metadata",
+      "Parameters": {
+        "s3_bucket.$": "$.s3_bucket",
+        "s3_key.$": "$.s3_key",
+        "upload_id.$": "States.ArrayGetItem(States.StringSplit(States.ArrayGetItem(States.StringSplit($.s3_key, '/'), 3), '.'), 0)",
+        "user_id.$": "States.ArrayGetItem(States.StringSplit($.s3_key, '/'), 2)",
+        "filename.$": "States.ArrayGetItem(States.StringSplit($.s3_key, '/'), 3)"
+      },
+      "Next": "ExtractFrames"
+    },
+
+    "ExtractFrames": {
+      "Type": "Task",
+      "Comment": "Extract frames from video and GPS metadata",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "arn:aws:lambda:ap-south-1:258049577439:function:pothole-frame-extractor-dev",
+        "Payload": {
+          "upload_id.$": "$.upload_id",
+          "user_id.$": "$.user_id",
+          "s3_bucket.$": "$.s3_bucket",
+          "s3_key.$": "$.s3_key",
+          "filename.$": "$.filename"
+        }
+      },
+      "ResultPath": "$.frame_extraction",
+      "ResultSelector": {
+        "upload_id.$": "$.Payload.upload_id",
+        "frame_count.$": "$.Payload.frame_count",
+        "frame_s3_keys.$": "$.Payload.frame_s3_keys",
+        "gps_location.$": "$.Payload.gps_location",
+        "gps_source.$": "$.Payload.gps_source"
+      },
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.TooManyRequestsException"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.error",
+          "Next": "UpdateStatusFailed"
+        }
+      ],
+      "Next": "CheckFrameCount"
+    },
+
+    "CheckFrameCount": {
+      "Type": "Choice",
+      "Comment": "Verify frames were extracted successfully",
+      "Choices": [
+        {
+          "Variable": "$.frame_extraction.frame_count",
+          "NumericGreaterThan": 0,
+          "Next": "DetectPotholes"
+        }
+      ],
+      "Default": "UpdateStatusFailed"
+    },
+
+    "DetectPotholes": {
+      "Type": "Task",
+      "Comment": "Run pothole detection on extracted frames",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "arn:aws:lambda:ap-south-1:258049577439:function:pothole-detector-dev",
+        "Payload": {
+          "upload_id.$": "$.upload_id",
+          "s3_bucket.$": "$.s3_bucket",
+          "frame_s3_keys.$": "$.frame_extraction.frame_s3_keys"
+        }
+      },
+      "ResultPath": "$.detection",
+      "ResultSelector": {
+        "upload_id.$": "$.Payload.upload_id",
+        "detection_count.$": "$.Payload.detection_count",
+        "detections.$": "$.Payload.detections",
+        "max_severity.$": "$.Payload.max_severity",
+        "annotated_frame_keys.$": "$.Payload.annotated_frame_keys"
+      },
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.TooManyRequestsException"],
+          "IntervalSeconds": 5,
+          "MaxAttempts": 2,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.error",
+          "Next": "UpdateStatusFailed"
+        }
+      ],
+      "Next": "CheckDetectionResults"
+    },
+
+    "CheckDetectionResults": {
+      "Type": "Choice",
+      "Comment": "Check if any potholes were detected",
+      "Choices": [
+        {
+          "Variable": "$.detection.detection_count",
+          "NumericGreaterThan": 0,
+          "Next": "CheckGPSAvailable"
+        }
+      ],
+      "Default": "UpdateStatusNoPotholes"
+    },
+
+    "UpdateStatusNoPotholes": {
+      "Type": "Task",
+      "Comment": "Update status - no potholes detected",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "arn:aws:lambda:ap-south-1:258049577439:function:pothole-status-updater-dev",
+        "Payload": {
+          "upload_id.$": "$.upload_id",
+          "status": "COMPLETED",
+          "detection_count": 0,
+          "max_severity": "none"
+        }
+      },
+      "ResultPath": "$.status_update",
+      "End": true
+    },
+
+    "CheckGPSAvailable": {
+      "Type": "Choice",
+      "Comment": "Check if GPS location was extracted",
+      "Choices": [
+        {
+          "Variable": "$.frame_extraction.gps_location",
+          "IsPresent": true,
+          "Next": "CheckGPSNotNull"
+        }
+      ],
+      "Default": "UpdateStatusPendingGPS"
+    },
+
+    "CheckGPSNotNull": {
+      "Type": "Choice",
+      "Comment": "Check if GPS location is not null",
+      "Choices": [
+        {
+          "Variable": "$.frame_extraction.gps_location",
+          "IsNull": false,
+          "Next": "GenerateComplaint"
+        }
+      ],
+      "Default": "UpdateStatusPendingGPS"
+    },
+
+    "UpdateStatusPendingGPS": {
+      "Type": "Task",
+      "Comment": "Update status - pending GPS input",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "arn:aws:lambda:ap-south-1:258049577439:function:pothole-status-updater-dev",
+        "Payload": {
+          "upload_id.$": "$.upload_id",
+          "status": "PENDING_GPS",
+          "detection_count.$": "$.detection.detection_count",
+          "max_severity.$": "$.detection.max_severity",
+          "detections.$": "$.detection.detections",
+          "annotated_frame_keys.$": "$.detection.annotated_frame_keys"
+        }
+      },
+      "ResultPath": "$.status_update",
+      "End": true
+    },
+
+    "GenerateComplaint": {
+      "Type": "Task",
+      "Comment": "Generate PDF complaint document",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "arn:aws:lambda:ap-south-1:258049577439:function:pothole-complaint-generator-dev",
+        "Payload": {
+          "upload_id.$": "$.upload_id",
+          "user_id.$": "$.user_id",
+          "s3_bucket.$": "$.s3_bucket",
+          "gps_location.$": "$.frame_extraction.gps_location",
+          "detections.$": "$.detection.detections",
+          "max_severity.$": "$.detection.max_severity",
+          "annotated_frames.$": "$.detection.annotated_frame_keys"
+        }
+      },
+      "ResultPath": "$.complaint",
+      "ResultSelector": {
+        "complaint_id.$": "$.Payload.complaint_id",
+        "reference_number.$": "$.Payload.reference_number",
+        "pdf_s3_key.$": "$.Payload.pdf_s3_key",
+        "authority_type.$": "$.Payload.authority_type",
+        "authority_email.$": "$.Payload.authority_email"
+      },
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.TooManyRequestsException"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.error",
+          "Next": "UpdateStatusFailed"
+        }
+      ],
+      "Next": "DispatchWebhook"
+    },
+
+    "DispatchWebhook": {
+      "Type": "Task",
+      "Comment": "Send complaint to authorities via webhook/email",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "arn:aws:lambda:ap-south-1:258049577439:function:pothole-webhook-dispatcher-dev",
+        "Payload": {
+          "complaint_id.$": "$.complaint.complaint_id",
+          "reference_number.$": "$.complaint.reference_number",
+          "pdf_s3_key.$": "$.complaint.pdf_s3_key",
+          "authority_type.$": "$.complaint.authority_type",
+          "authority_email.$": "$.complaint.authority_email",
+          "s3_bucket.$": "$.s3_bucket"
+        }
+      },
+      "ResultPath": "$.webhook",
+      "ResultSelector": {
+        "webhook_id.$": "$.Payload.webhook_id",
+        "status.$": "$.Payload.status",
+        "message.$": "$.Payload.message"
+      },
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.TooManyRequestsException"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.error",
+          "Next": "QueueForRetry"
+        }
+      ],
+      "Next": "UpdateStatusCompleted"
+    },
+
+    "QueueForRetry": {
+      "Type": "Task",
+      "Comment": "Queue failed webhook for retry via SQS",
+      "Resource": "arn:aws:states:::sqs:sendMessage",
+      "Parameters": {
+        "QueueUrl": "https://sqs.ap-south-1.amazonaws.com/258049577439/pothole-webhook-queue-dev",
+        "MessageBody": {
+          "complaint_id.$": "$.complaint.complaint_id",
+          "reference_number.$": "$.complaint.reference_number",
+          "pdf_s3_key.$": "$.complaint.pdf_s3_key",
+          "authority_type.$": "$.complaint.authority_type",
+          "authority_email.$": "$.complaint.authority_email",
+          "s3_bucket.$": "$.s3_bucket",
+          "retry_count": 1
+        }
+      },
+      "ResultPath": "$.sqs_result",
+      "Next": "UpdateStatusCompletedPendingDelivery"
+    },
+
+    "UpdateStatusCompletedPendingDelivery": {
+      "Type": "Task",
+      "Comment": "Update status - completed but webhook pending",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "arn:aws:lambda:ap-south-1:258049577439:function:pothole-status-updater-dev",
+        "Payload": {
+          "upload_id.$": "$.upload_id",
+          "status": "COMPLETED",
+          "detection_count.$": "$.detection.detection_count",
+          "max_severity.$": "$.detection.max_severity",
+          "detections.$": "$.detection.detections",
+          "annotated_frame_keys.$": "$.detection.annotated_frame_keys",
+          "complaint_id.$": "$.complaint.complaint_id"
+        }
+      },
+      "ResultPath": "$.status_update",
+      "End": true
+    },
+
+    "UpdateStatusCompleted": {
+      "Type": "Task",
+      "Comment": "Update status - fully completed",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "arn:aws:lambda:ap-south-1:258049577439:function:pothole-status-updater-dev",
+        "Payload": {
+          "upload_id.$": "$.upload_id",
+          "status": "COMPLETED",
+          "detection_count.$": "$.detection.detection_count",
+          "max_severity.$": "$.detection.max_severity",
+          "detections.$": "$.detection.detections",
+          "annotated_frame_keys.$": "$.detection.annotated_frame_keys",
+          "complaint_id.$": "$.complaint.complaint_id"
+        }
+      },
+      "ResultPath": "$.status_update",
+      "End": true
+    },
+
+    "UpdateStatusFailed": {
+      "Type": "Task",
+      "Comment": "Update status - failed",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "arn:aws:lambda:ap-south-1:258049577439:function:pothole-status-updater-dev",
+        "Payload": {
+          "upload_id.$": "$.upload_id",
+          "status": "FAILED",
+          "error_message.$": "States.Format('Pipeline failed: {}', $.error)"
+        }
+      },
+      "ResultPath": "$.status_update",
+      "End": true
+    }
+  }
+}

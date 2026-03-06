@@ -1,0 +1,64 @@
+/* WeasyPrint PDF Styles */
+
+@page {
+    size: A4;
+    margin: 15mm;
+    @bottom-center {
+        content: "Page " counter(page) " of " counter(pages);
+        font-size: 9pt;
+        color: #7f8c8d;
+    }
+}
+
+/* Print-specific adjustments */
+@media print {
+    body {
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+    }
+
+    .section {
+        page-break-inside: avoid;
+    }
+
+    .evidence-grid {
+        page-break-inside: avoid;
+    }
+
+    .declaration {
+        page-break-inside: avoid;
+    }
+}
+
+/* Font imports for WeasyPrint */
+@font-face {
+    font-family: 'Noto Sans Devanagari';
+    src: url('https://fonts.gstatic.com/s/notosansdevanagari/v25/TuGOUUFzXI5FBtUq5a8bjKYTZjtRU6Sgv3NaV_SNmI0b8QQ.woff2') format('woff2');
+    font-weight: 400;
+}
+
+@font-face {
+    font-family: 'Noto Sans Devanagari';
+    src: url('https://fonts.gstatic.com/s/notosansdevanagari/v25/TuGOUUFzXI5FBtUq5a8bjKYTZjtRU6Sgv3NaV_SNmI0b8QQ.woff2') format('woff2');
+    font-weight: 600;
+}
+
+/* Additional WeasyPrint optimizations */
+img {
+    max-width: 100%;
+    height: auto;
+}
+
+table {
+    border-collapse: collapse;
+    width: 100%;
+}
+
+a {
+    color: #2980b9;
+}
+
+/* Hindi text handling */
+.hindi, [lang="hi"] {
+    font-family: 'Noto Sans Devanagari', sans-serif;
+}

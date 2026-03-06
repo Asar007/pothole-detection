@@ -1,0 +1,7 @@
+{
+  "upload_id": "test-upload-001",
+  "user_id": "test-user-123",
+  "s3_bucket": "pothole-detection-dev",
+  "s3_key": "uploads/raw/test-user-123/test-upload-001.mp4",
+  "filename": "test-upload-001.mp4"
+}

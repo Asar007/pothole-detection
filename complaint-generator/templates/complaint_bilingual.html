@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Pothole Complaint - {{ complaint.reference_number }}</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+Devanagari:wght@400;600&family=Roboto:wght@400;500;700&display=swap');
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Roboto', 'Noto Sans Devanagari', sans-serif;
+            font-size: 11pt;
+            line-height: 1.5;
+            color: #333;
+            background: #fff;
+        }
+
+        .container {
+            max-width: 210mm;
+            margin: 0 auto;
+            padding: 15mm;
+        }
+
+        /* Header */
+        .header {
+            text-align: center;
+            border-bottom: 3px double #1a5276;
+            padding-bottom: 15px;
+            margin-bottom: 20px;
+        }
+
+        .header h1 {
+            font-size: 18pt;
+            color: #1a5276;
+            margin-bottom: 5px;
+        }
+
+        .header h2 {
+            font-size: 14pt;
+            color: #2874a6;
+            font-weight: 500;
+        }
+
+        .header .hindi {
+            font-family: 'Noto Sans Devanagari', sans-serif;
+            font-size: 12pt;
+            color: #5d6d7e;
+        }
+
+        /* Reference Box */
+        .reference-box {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: #eaf2f8;
+            border: 1px solid #aed6f1;
+            border-radius: 5px;
+            padding: 10px 15px;
+            margin-bottom: 20px;
+        }
+
+        .reference-number {
+            font-size: 14pt;
+            font-weight: 700;
+            color: #1a5276;
+        }
+
+        .qr-code {
+            width: 60px;
+            height: 60px;
+        }
+
+        .qr-code img {
+            width: 100%;
+            height: 100%;
+        }
+
+        /* Sections */
+        .section {
+            margin-bottom: 20px;
+            page-break-inside: avoid;
+        }
+
+        .section-title {
+            font-size: 12pt;
+            font-weight: 700;
+            color: #1a5276;
+            background: #d4e6f1;
+            padding: 8px 12px;
+            margin-bottom: 10px;
+            border-left: 4px solid #1a5276;
+        }
+
+        .section-title .hindi {
+            font-family: 'Noto Sans Devanagari', sans-serif;
+            font-weight: 600;
+            font-size: 10pt;
+            color: #5d6d7e;
+            margin-left: 10px;
+        }
+
+        /* Info Grid */
+        .info-grid {
+            display: grid;
+            grid-template-columns: 150px 1fr;
+            gap: 8px 15px;
+            padding: 0 12px;
+        }
+
+        .info-label {
+            font-weight: 500;
+            color: #5d6d7e;
+        }
+
+        .info-value {
+            color: #2c3e50;
+        }
+
+        /* Severity Badge */
+        .severity-badge {
+            display: inline-block;
+            padding: 5px 15px;
+            border-radius: 20px;
+            font-weight: 700;
+            font-size: 10pt;
+        }
+
+        .severity-minor {
+            background: #d5f5e3;
+            color: #1e8449;
+        }
+
+        .severity-moderate {
+            background: #fef9e7;
+            color: #b7950b;
+        }
+
+        .severity-severe {
+            background: #fadbd8;
+            color: #c0392b;
+        }
+
+        /* Evidence Images */
+        .evidence-grid {
+            display: flex;
+            gap: 10px;
+            flex-wrap: wrap;
+            padding: 10px 12px;
+        }
+
+        .evidence-image {
+            border: 1px solid #d5d8dc;
+            border-radius: 5px;
+            overflow: hidden;
+        }
+
+        .evidence-image img {
+            max-width: 180px;
+            max-height: 135px;
+            display: block;
+        }
+
+        .evidence-caption {
+            font-size: 9pt;
+            text-align: center;
+            padding: 5px;
+            background: #f8f9fa;
+            color: #5d6d7e;
+        }
+
+        /* Description Box */
+        .description-box {
+            background: #fef9e7;
+            border: 1px solid #f9e79f;
+            border-radius: 5px;
+            padding: 12px;
+            margin: 10px 12px;
+        }
+
+        .description-box p {
+            margin-bottom: 8px;
+        }
+
+        .description-box .hindi {
+            font-family: 'Noto Sans Devanagari', sans-serif;
+            color: #7d6608;
+        }
+
+        /* Declaration */
+        .declaration {
+            background: #f8f9fa;
+            border: 1px solid #d5d8dc;
+            border-radius: 5px;
+            padding: 15px;
+            margin-top: 20px;
+            font-size: 10pt;
+        }
+
+        .declaration h4 {
+            margin-bottom: 10px;
+            color: #1a5276;
+        }
+
+        .declaration p {
+            margin-bottom: 8px;
+        }
+
+        .signature-line {
+            margin-top: 30px;
+            border-top: 1px solid #333;
+            width: 200px;
+            text-align: center;
+            padding-top: 5px;
+            font-size: 9pt;
+        }
+
+        /* Footer */
+        .footer {
+            margin-top: 30px;
+            padding-top: 15px;
+            border-top: 1px solid #d5d8dc;
+            font-size: 9pt;
+            color: #7f8c8d;
+            text-align: center;
+        }
+
+        .footer .generated {
+            margin-bottom: 5px;
+        }
+
+        /* Priority indicator */
+        .priority-high { color: #c0392b; font-weight: 700; }
+        .priority-medium { color: #b7950b; font-weight: 700; }
+        .priority-low { color: #1e8449; font-weight: 700; }
+
+        /* Map link */
+        .map-link {
+            color: #2980b9;
+            text-decoration: none;
+        }
+
+        .map-link:hover {
+            text-decoration: underline;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <!-- Header -->
+        <div class="header">
+            <h1>POTHOLE COMPLAINT FORM</h1>
+            <h2 class="hindi">गड्ढा शिकायत प्रपत्र</h2>
+            <p style="margin-top: 10px; font-size: 10pt; color: #7f8c8d;">
+                Road Safety Citizen Initiative | सड़क सुरक्षा नागरिक पहल
+            </p>
+        </div>
+
+        <!-- Reference Number Box -->
+        <div class="reference-box">
+            <div>
+                <div style="font-size: 9pt; color: #5d6d7e;">Complaint Reference / शिकायत संदर्भ</div>
+                <div class="reference-number">{{ complaint.reference_number }}</div>
+            </div>
+            <div class="qr-code">
+                <img src="{{ qr_code }}" alt="QR Code">
+            </div>
+        </div>
+
+        <!-- Authority Details -->
+        <div class="section">
+            <div class="section-title">
+                TO: AUTHORITY DETAILS
+                <span class="hindi">प्रति: प्राधिकरण विवरण</span>
+            </div>
+            <div class="info-grid">
+                <div class="info-label">Department:</div>
+                <div class="info-value">{{ complaint.authority.name }}</div>
+                <div class="info-label">Type:</div>
+                <div class="info-value">{{ complaint.authority.type }}</div>
+                <div class="info-label">Email:</div>
+                <div class="info-value">{{ complaint.authority.email }}</div>
+            </div>
+        </div>
+
+        <!-- Complainant Details -->
+        <div class="section">
+            <div class="section-title">
+                COMPLAINANT DETAILS
+                <span class="hindi">शिकायतकर्ता विवरण</span>
+            </div>
+            <div class="info-grid">
+                <div class="info-label">Name / नाम:</div>
+                <div class="info-value">{{ complaint.complainant.name }}</div>
+                <div class="info-label">Phone / फ़ोन:</div>
+                <div class="info-value">{{ complaint.complainant.phone }}</div>
+                {% if complaint.complainant.email %}
+                <div class="info-label">Email / ईमेल:</div>
+                <div class="info-value">{{ complaint.complainant.email }}</div>
+                {% endif %}
+                {% if complaint.complainant.address %}
+                <div class="info-label">Address / पता:</div>
+                <div class="info-value">{{ complaint.complainant.address }}</div>
+                {% endif %}
+            </div>
+        </div>
+
+        <!-- Location Details -->
+        <div class="section">
+            <div class="section-title">
+                POTHOLE LOCATION
+                <span class="hindi">गड्ढे का स्थान</span>
+            </div>
+            <div class="info-grid">
+                <div class="info-label">Road Name:</div>
+                <div class="info-value">{{ complaint.location.road_name }}</div>
+                <div class="info-label">Area:</div>
+                <div class="info-value">{{ complaint.location.area }}</div>
+                <div class="info-label">City/Town:</div>
+                <div class="info-value">{{ complaint.location.city }}</div>
+                <div class="info-label">District:</div>
+                <div class="info-value">{{ complaint.location.district }}</div>
+                <div class="info-label">State:</div>
+                <div class="info-value">{{ complaint.location.state }}</div>
+                {% if complaint.location.pincode %}
+                <div class="info-label">PIN Code:</div>
+                <div class="info-value">{{ complaint.location.pincode }}</div>
+                {% endif %}
+                <div class="info-label">GPS Coordinates:</div>
+                <div class="info-value">
+                    {{ complaint.location.coordinates }}
+                    <a href="{{ complaint.location.google_maps_link }}" class="map-link">[View on Map]</a>
+                </div>
+            </div>
+        </div>
+
+        <!-- Pothole Details -->
+        <div class="section">
+            <div class="section-title">
+                POTHOLE DETAILS
+                <span class="hindi">गड्ढे का विवरण</span>
+            </div>
+            <div class="info-grid">
+                <div class="info-label">Severity Level:</div>
+                <div class="info-value">
+                    {% if complaint.pothole.severity_level == 'stage_3_severe' %}
+                    <span class="severity-badge severity-severe">SEVERE / गंभीर</span>
+                    {% elif complaint.pothole.severity_level == 'stage_2_moderate' %}
+                    <span class="severity-badge severity-moderate">MODERATE / मध्यम</span>
+                    {% else %}
+                    <span class="severity-badge severity-minor">MINOR / न्यूनतम</span>
+                    {% endif %}
+                </div>
+                <div class="info-label">Priority:</div>
+                <div class="info-value">
+                    {% if complaint.pothole.priority == 'High' %}
+                    <span class="priority-high">{{ complaint.pothole.priority }} / {{ complaint.pothole.priority_hi }}</span>
+                    {% elif complaint.pothole.priority == 'Medium' %}
+                    <span class="priority-medium">{{ complaint.pothole.priority }} / {{ complaint.pothole.priority_hi }}</span>
+                    {% else %}
+                    <span class="priority-low">{{ complaint.pothole.priority }} / {{ complaint.pothole.priority_hi }}</span>
+                    {% endif %}
+                </div>
+                <div class="info-label">Detections:</div>
+                <div class="info-value">{{ complaint.pothole.detection_count }} pothole(s) detected with {{ (complaint.pothole.avg_confidence * 100)|round|int }}% average confidence</div>
+            </div>
+
+            <div class="description-box">
+                <p><strong>English:</strong> {{ complaint.pothole.description_en }}</p>
+                <p class="hindi"><strong>हिंदी:</strong> {{ complaint.pothole.description_hi }}</p>
+            </div>
+        </div>
+
+        <!-- Evidence Images -->
+        {% if images %}
+        <div class="section">
+            <div class="section-title">
+                PHOTOGRAPHIC EVIDENCE
+                <span class="hindi">फोटोग्राफिक साक्ष्य</span>
+            </div>
+            <div class="evidence-grid">
+                {% for image in images %}
+                <div class="evidence-image">
+                    <img src="{{ image }}" alt="Evidence {{ loop.index }}">
+                    <div class="evidence-caption">Evidence {{ loop.index }} / साक्ष्य {{ loop.index }}</div>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+        {% endif %}
+
+        <!-- Declaration -->
+        <div class="declaration">
+            <h4>DECLARATION / घोषणा</h4>
+            <p>
+                I hereby declare that the information provided above is true and correct to the best of my knowledge.
+                The pothole was detected using an automated AI-based detection system from dashcam footage.
+            </p>
+            <p class="hindi" style="font-family: 'Noto Sans Devanagari', sans-serif;">
+                मैं एतद्द्वारा घोषणा करता/करती हूं कि ऊपर दी गई जानकारी मेरी जानकारी के अनुसार सत्य और सही है।
+                यह गड्ढा डैशकैम फुटेज से स्वचालित AI-आधारित पहचान प्रणाली का उपयोग करके पहचाना गया था।
+            </p>
+
+            <div class="signature-line">
+                Complainant Signature / शिकायतकर्ता हस्ताक्षर
+            </div>
+        </div>
+
+        <!-- Footer -->
+        <div class="footer">
+            <div class="generated">
+                Generated on {{ generated_date }} at {{ generated_time }} IST
+            </div>
+            <div>
+                This complaint was auto-generated by the Pothole Detection System.
+                For queries, please quote reference number: <strong>{{ complaint.reference_number }}</strong>
+            </div>
+        </div>
+    </div>
+</body>
+</html>

@@ -1,0 +1,484 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Pothole Detection & Complaint System - Serverless Infrastructure
+
+Parameters:
+  Environment:
+    Type: String
+    Default: dev
+    AllowedValues: [dev, staging, prod]
+  SMTPHost:
+    Type: String
+    Default: smtp.gmail.com
+  SMTPPort:
+    Type: String
+    Default: '587'
+  SMTPUser:
+    Type: String
+    NoEcho: true
+  SMTPPassword:
+    Type: String
+    NoEcho: true
+  AlertEmail:
+    Type: String
+    Description: Email for system alerts
+
+Globals:
+  Function:
+    Runtime: python3.11
+    Timeout: 30
+    MemorySize: 256
+    Environment:
+      Variables:
+        ENVIRONMENT: !Ref Environment
+        DYNAMODB_TABLE: !Ref DynamoDBTable
+        S3_BUCKET: !Ref S3Bucket
+        SMTP_HOST: !Ref SMTPHost
+        SMTP_PORT: !Ref SMTPPort
+        SMTP_USER: !Ref SMTPUser
+        SMTP_PASSWORD: !Ref SMTPPassword
+
+Resources:
+  # S3 Bucket for video uploads and processing
+  S3Bucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub pothole-detection-${Environment}-${AWS::AccountId}
+      NotificationConfiguration:
+        EventBridgeConfiguration:
+          EventBridgeEnabled: true
+      CorsConfiguration:
+        CorsRules:
+          - AllowedHeaders: ['*']
+            AllowedMethods: [GET, PUT, POST]
+            AllowedOrigins: ['*']
+            MaxAge: 3600
+      LifecycleConfiguration:
+        Rules:
+          - Id: DeleteOldProcessingFiles
+            Status: Enabled
+            Prefix: processing/
+            ExpirationInDays: 7
+          - Id: DeleteOldUploads
+            Status: Enabled
+            Prefix: uploads/raw/
+            ExpirationInDays: 30
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  # DynamoDB Table - Single Table Design
+  DynamoDBTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub pothole-detection-${Environment}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+        - AttributeName: GSI2PK
+          AttributeType: S
+        - AttributeName: GSI2SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: GSI2
+          KeySchema:
+            - AttributeName: GSI2PK
+              KeyType: HASH
+            - AttributeName: GSI2SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      StreamSpecification:
+        StreamViewType: NEW_AND_OLD_IMAGES
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+
+  # SQS Dead Letter Queue for failed webhooks
+  WebhookDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub pothole-webhook-dlq-${Environment}
+      MessageRetentionPeriod: 1209600  # 14 days
+
+  # SQS Queue for webhook retries
+  WebhookQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub pothole-webhook-queue-${Environment}
+      VisibilityTimeout: 120
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt WebhookDLQ.Arn
+        maxReceiveCount: 3
+
+  # SNS Topic for alerts
+  AlertTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub pothole-alerts-${Environment}
+      Subscription:
+        - Protocol: email
+          Endpoint: !Ref AlertEmail
+
+  # ECR Repository for Frame Extractor
+  FrameExtractorRepo:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: !Sub pothole-frame-extractor-${Environment}
+      ImageScanningConfiguration:
+        ScanOnPush: true
+      LifecyclePolicy:
+        LifecyclePolicyText: |
+          {
+            "rules": [
+              {
+                "rulePriority": 1,
+                "description": "Keep last 5 images",
+                "selection": {
+                  "tagStatus": "any",
+                  "countType": "imageCountMoreThan",
+                  "countNumber": 5
+                },
+                "action": {
+                  "type": "expire"
+                }
+              }
+            ]
+          }
+
+  # ECR Repository for Pothole Detector
+  PotholeDetectorRepo:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: !Sub pothole-detector-${Environment}
+      ImageScanningConfiguration:
+        ScanOnPush: true
+      LifecyclePolicy:
+        LifecyclePolicyText: |
+          {
+            "rules": [
+              {
+                "rulePriority": 1,
+                "description": "Keep last 5 images",
+                "selection": {
+                  "tagStatus": "any",
+                  "countType": "imageCountMoreThan",
+                  "countNumber": 5
+                },
+                "action": {
+                  "type": "expire"
+                }
+              }
+            ]
+          }
+
+  # Lambda Execution Role
+  LambdaExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub pothole-lambda-role-${Environment}
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: PotholeLambdaPolicy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                  - s3:DeleteObject
+                  - s3:ListBucket
+                Resource:
+                  - !GetAtt S3Bucket.Arn
+                  - !Sub ${S3Bucket.Arn}/*
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:DeleteItem
+                  - dynamodb:Query
+                  - dynamodb:Scan
+                Resource:
+                  - !GetAtt DynamoDBTable.Arn
+                  - !Sub ${DynamoDBTable.Arn}/index/*
+              - Effect: Allow
+                Action:
+                  - sqs:SendMessage
+                  - sqs:ReceiveMessage
+                  - sqs:DeleteMessage
+                  - sqs:GetQueueAttributes
+                Resource:
+                  - !GetAtt WebhookQueue.Arn
+                  - !GetAtt WebhookDLQ.Arn
+              - Effect: Allow
+                Action:
+                  - sns:Publish
+                Resource: !Ref AlertTopic
+              - Effect: Allow
+                Action:
+                  - states:StartExecution
+                Resource: !Ref PipelineStateMachine
+
+  # Frame Extractor Lambda (Container)
+  FrameExtractorFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub pothole-frame-extractor-${Environment}
+      PackageType: Image
+      ImageUri: !Sub ${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/pothole-frame-extractor-${Environment}:latest
+      MemorySize: 2048
+      Timeout: 120
+      Role: !GetAtt LambdaExecutionRole.Arn
+      Architectures:
+        - x86_64
+
+  # Pothole Detector Lambda (Container)
+  PotholeDetectorFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub pothole-detector-${Environment}
+      PackageType: Image
+      ImageUri: !Sub ${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/pothole-detector-${Environment}:latest
+      MemorySize: 10240
+      Timeout: 300
+      Role: !GetAtt LambdaExecutionRole.Arn
+      Architectures:
+        - x86_64
+      EphemeralStorage:
+        Size: 2048
+
+  # Complaint Generator Lambda (Zip)
+  ComplaintGeneratorFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub pothole-complaint-generator-${Environment}
+      CodeUri: ../complaint-generator/
+      Handler: handler.lambda_handler
+      MemorySize: 512
+      Timeout: 60
+      Role: !GetAtt LambdaExecutionRole.Arn
+      Layers:
+        - !Ref WeasyPrintLayer
+
+  # WeasyPrint Lambda Layer
+  WeasyPrintLayer:
+    Type: AWS::Serverless::LayerVersion
+    Properties:
+      LayerName: !Sub weasyprint-layer-${Environment}
+      Description: WeasyPrint PDF generation library
+      ContentUri: ../layers/weasyprint/
+      CompatibleRuntimes:
+        - python3.11
+      RetentionPolicy: Delete
+
+  # Webhook Dispatcher Lambda (Zip)
+  WebhookDispatcherFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub pothole-webhook-dispatcher-${Environment}
+      CodeUri: ../webhook-dispatcher/
+      Handler: handler.lambda_handler
+      MemorySize: 256
+      Timeout: 30
+      Role: !GetAtt LambdaExecutionRole.Arn
+      Events:
+        SQSEvent:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt WebhookQueue.Arn
+            BatchSize: 1
+
+  # Step Functions Execution Role
+  StepFunctionsExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub pothole-stepfunctions-role-${Environment}
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: states.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: StepFunctionsPolicy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - lambda:InvokeFunction
+                Resource:
+                  - !GetAtt FrameExtractorFunction.Arn
+                  - !GetAtt PotholeDetectorFunction.Arn
+                  - !GetAtt ComplaintGeneratorFunction.Arn
+                  - !GetAtt WebhookDispatcherFunction.Arn
+              - Effect: Allow
+                Action:
+                  - sqs:SendMessage
+                Resource: !GetAtt WebhookQueue.Arn
+              - Effect: Allow
+                Action:
+                  - sns:Publish
+                Resource: !Ref AlertTopic
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogDelivery
+                  - logs:GetLogDelivery
+                  - logs:UpdateLogDelivery
+                  - logs:DeleteLogDelivery
+                  - logs:ListLogDeliveries
+                  - logs:PutLogEvents
+                  - logs:PutResourcePolicy
+                  - logs:DescribeResourcePolicies
+                  - logs:DescribeLogGroups
+                Resource: '*'
+
+  # Step Functions State Machine
+  PipelineStateMachine:
+    Type: AWS::Serverless::StateMachine
+    Properties:
+      Name: !Sub pothole-pipeline-${Environment}
+      DefinitionUri: step-functions/pipeline.asl.json
+      DefinitionSubstitutions:
+        FrameExtractorArn: !GetAtt FrameExtractorFunction.Arn
+        PotholeDetectorArn: !GetAtt PotholeDetectorFunction.Arn
+        ComplaintGeneratorArn: !GetAtt ComplaintGeneratorFunction.Arn
+        WebhookDispatcherArn: !GetAtt WebhookDispatcherFunction.Arn
+        WebhookQueueUrl: !Ref WebhookQueue
+        AlertTopicArn: !Ref AlertTopic
+      Role: !GetAtt StepFunctionsExecutionRole.Arn
+      Logging:
+        Destinations:
+          - CloudWatchLogsLogGroup:
+              LogGroupArn: !GetAtt StateMachineLogGroup.Arn
+        IncludeExecutionData: true
+        Level: ALL
+      Tracing:
+        Enabled: true
+
+  StateMachineLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/states/pothole-pipeline-${Environment}
+      RetentionInDays: 30
+
+  # EventBridge Rule to trigger pipeline on S3 upload
+  S3UploadRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: !Sub pothole-s3-upload-trigger-${Environment}
+      EventPattern:
+        source:
+          - aws.s3
+        detail-type:
+          - Object Created
+        detail:
+          bucket:
+            name:
+              - !Ref S3Bucket
+          object:
+            key:
+              - prefix: uploads/raw/
+      State: ENABLED
+      Targets:
+        - Id: TriggerPipeline
+          Arn: !Ref PipelineStateMachine
+          RoleArn: !GetAtt EventBridgeRole.Arn
+          InputTransformer:
+            InputPathsMap:
+              bucket: $.detail.bucket.name
+              key: $.detail.object.key
+              size: $.detail.object.size
+            InputTemplate: |
+              {
+                "s3_bucket": <bucket>,
+                "s3_key": <key>,
+                "file_size": <size>
+              }
+
+  EventBridgeRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub pothole-eventbridge-role-${Environment}
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: events.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: StartStateMachine
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: states:StartExecution
+                Resource: !Ref PipelineStateMachine
+
+Outputs:
+  S3BucketName:
+    Description: S3 Bucket for uploads
+    Value: !Ref S3Bucket
+    Export:
+      Name: !Sub ${AWS::StackName}-S3Bucket
+
+  DynamoDBTableName:
+    Description: DynamoDB Table name
+    Value: !Ref DynamoDBTable
+    Export:
+      Name: !Sub ${AWS::StackName}-DynamoDBTable
+
+  StateMachineArn:
+    Description: Step Functions State Machine ARN
+    Value: !Ref PipelineStateMachine
+    Export:
+      Name: !Sub ${AWS::StackName}-StateMachine
+
+  FrameExtractorECR:
+    Description: ECR Repository for Frame Extractor
+    Value: !GetAtt FrameExtractorRepo.RepositoryUri
+
+  PotholeDetectorECR:
+    Description: ECR Repository for Pothole Detector
+    Value: !GetAtt PotholeDetectorRepo.RepositoryUri
+
+  WebhookQueueUrl:
+    Description: SQS Queue URL for webhooks
+    Value: !Ref WebhookQueue
+
+  AlertTopicArn:
+    Description: SNS Topic ARN for alerts
+    Value: !Ref AlertTopic

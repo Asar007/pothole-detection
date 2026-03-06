@@ -1,0 +1,27 @@
+# Large/generated files
+*.mp4
+*.pdf
+*.jpg
+*.zip
+
+# Dependencies
+node_modules/
+package/
+
+# Python
+__pycache__/
+*.pyc
+
+# Environment
+.env.local
+
+# Build
+dist/
+.vite/
+
+# AWS SAM build artifacts
+.aws-sam/build/
+.aws-sam/cache/
+
+# Other generated
+pothole-fine-tuning-3/

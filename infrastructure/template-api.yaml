@@ -1,0 +1,111 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Pothole Detection API - Standalone API Gateway + Lambda (no Cognito)
+
+Parameters:
+  Environment:
+    Type: String
+    Default: dev
+    AllowedValues: [dev, staging, prod]
+
+  DynamoDBTableName:
+    Type: String
+    Description: Name of the DynamoDB table
+
+  S3BucketName:
+    Type: String
+    Description: Name of the S3 bucket
+
+Globals:
+  Function:
+    Runtime: python3.11
+    Timeout: 30
+    MemorySize: 512
+    Environment:
+      Variables:
+        ENVIRONMENT: !Ref Environment
+        DYNAMODB_TABLE: !Ref DynamoDBTableName
+        S3_BUCKET: !Ref S3BucketName
+
+Resources:
+  # ============================================
+  # API Lambda Function
+  # ============================================
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub pothole-detection-api-${Environment}
+      CodeUri: ../api/
+      Handler: handler.handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref DynamoDBTableName
+        - S3CrudPolicy:
+            BucketName: !Ref S3BucketName
+      Events:
+        PresignUpload:
+          Type: Api
+          Properties:
+            Path: /uploads/presign
+            Method: POST
+        ListUploads:
+          Type: Api
+          Properties:
+            Path: /uploads
+            Method: GET
+        GetUpload:
+          Type: Api
+          Properties:
+            Path: /uploads/{id}
+            Method: GET
+        SubmitGps:
+          Type: Api
+          Properties:
+            Path: /uploads/{id}/gps
+            Method: POST
+        GetPdf:
+          Type: Api
+          Properties:
+            Path: /complaints/{id}/pdf
+            Method: GET
+        Options1:
+          Type: Api
+          Properties:
+            Path: /uploads/presign
+            Method: OPTIONS
+        Options2:
+          Type: Api
+          Properties:
+            Path: /uploads
+            Method: OPTIONS
+        Options3:
+          Type: Api
+          Properties:
+            Path: /uploads/{id}
+            Method: OPTIONS
+        Options4:
+          Type: Api
+          Properties:
+            Path: /uploads/{id}/gps
+            Method: OPTIONS
+        Options5:
+          Type: Api
+          Properties:
+            Path: /complaints/{id}/pdf
+            Method: OPTIONS
+      Tags:
+        Environment: !Ref Environment
+        Project: pothole-detection
+
+Outputs:
+  ApiEndpoint:
+    Description: API Gateway Endpoint URL
+    Value: !Sub https://${ServerlessRestApi}.execute-api.${AWS::Region}.amazonaws.com/Prod
+    Export:
+      Name: !Sub ${AWS::StackName}-ApiEndpoint
+
+  ApiFunctionArn:
+    Description: API Lambda Function ARN
+    Value: !GetAtt ApiFunction.Arn
+    Export:
+      Name: !Sub ${AWS::StackName}-ApiFunctionArn
